@@ -109,3 +109,81 @@ def run_fcfs(procs: List[Proc], ctx_cost=0) -> Timeline:
         p.completion = t
     timeline.append((t, "END"))
     return timeline
+
+
+def clone_procs(procs: List[Proc]) -> List[Proc]:
+    return [deepcopy(p) for p in procs]
+
+def run_one(algo: str, base_procs: List[Proc], outdir: str,
+            quantum: int, ctx_cost: int, aging: bool, aging_interval: int) -> Dict[str, float]:
+    procs = clone_procs(base_procs)
+    if algo == "fcfs":
+        timeline = run_fcfs(procs, ctx_cost=ctx_cost)
+        title = "FCFS"
+    elif algo == "sjf":
+        timeline = run_sjf_np(procs, ctx_cost=ctx_cost)
+        title = "SJF (Non-Preemptive)"
+    elif algo == "srtf":
+        timeline = run_srtf(procs, ctx_cost=ctx_cost)
+        title = "SRTF"
+    elif algo == "priority":
+        timeline = run_priority(True, procs, ctx_cost=ctx_cost,
+                                aging=aging, aging_interval=aging_interval, min_priority=0)
+        title = f"Priority Preemptive{' + Aging' if aging else ''}"
+    elif algo == "rr":
+        timeline = run_rr(procs, quantum=quantum, ctx_cost=ctx_cost)
+        title = f"Round Robin (q={quantum})"
+    else:
+        raise ValueError("Unknown algo")
+
+    # Output
+    txt = gantt_text(timeline)
+    print(f"\n== {title} ==\nGantt: {txt}")
+    metrics = compute_metrics(procs)
+    for pid in sorted(metrics):
+        m = metrics[pid]
+        print(f"{pid:>3} AT={m['AT']} BT={m['BT']} PRI={m['PRI']} "
+              f"CT={m['CT']} TAT={m['TAT']} WT={m['WT']} RT={m['RT']}")
+    sm = summarize(metrics)
+    print(f"Averages: TAT={sm['avg_TAT']:.2f} WT={sm['avg_WT']:.2f} RT={sm['avg_RT']:.2f}  Makespan={sm['makespan']}")
+
+    # Gantt chart PNG
+    os.makedirs(outdir, exist_ok=True)
+    png_path = os.path.join(outdir, f"{algo}_gantt.png")
+    plot_gantt(timeline, title, png_path)
+    print(f"Saved Gantt chart: {png_path}")
+    return sm
+
+def main():
+    ap = argparse.ArgumentParser(description="Advanced Process Scheduler Simulator")
+    ap.add_argument("--input", required=True, help="Path to CSV with processes")
+    ap.add_argument("--algo", choices=["fcfs","sjf","srtf","priority","rr"], default="fcfs")
+    ap.add_argument("--quantum", type=int, default=2, help="Time quantum for RR")
+    ap.add_argument("--ctx", type=int, default=0, help="Context switch cost (time units)")
+    ap.add_argument("--aging", action="store_true", help="Enable aging (priority only)")
+    ap.add_argument("--aging-interval", type=int, default=3,
+                    help="Every N waiting time units, effective priority improves by 1 (priority decreases by 1)")
+    ap.add_argument("--compare", action="store_true", help="Run all algorithms and save summary CSV + charts")
+    ap.add_argument("--outdir", default="scheduler_outputs", help="Output directory")
+    args = ap.parse_args()
+
+    base = read_processes_csv(args.input)
+
+    if args.compare:
+        algos = ["fcfs", "sjf", "srtf", "priority", "rr"]
+        rows = []
+        for a in algos:
+            sm = run_one(a, base, args.outdir, args.quantum, args.ctx, args.aging, args.aging_interval)
+            sm_row = {"algo": a, **sm}
+            rows.append(sm_row)
+        # write summary CSV
+        summary_path = os.path.join(args.outdir, "summary.csv")
+        with open(summary_path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["algo","avg_TAT","avg_WT","avg_RT","makespan"])
+            w.writeheader(); w.writerows(rows)
+        print(f"\nSaved summary: {summary_path}")
+    else:
+        run_one(args.algo, base, args.outdir, args.quantum, args.ctx, args.aging, args.aging_interval)
+
+if __name__ == "__main__":
+    main()
