@@ -142,6 +142,51 @@ def run_sjf_np(procs: List[Proc], ctx_cost=0) -> Timeline:
         done += 1
     timeline.append((t, "END"))
     return timeline
+def run_srtf(procs: List[Proc], ctx_cost=0) -> Timeline:
+    t = 0
+    done = 0
+    n = len(procs)
+    timeline: Timeline = []
+    ready: List[Proc] = []
+    by_arrival = sorted(procs, key=lambda p: (p.arrival, p.pid))
+
+    last_pid = None
+    while done < n:
+        while by_arrival and by_arrival[0].arrival <= t:
+            p = by_arrival.pop(0)
+            ready.append(p)
+            if p.waited_since is None:
+                p.waited_since = t
+        if not ready:
+            if by_arrival:
+                if not timeline or timeline[-1][1] != "IDLE":
+                    timeline.append((t, "IDLE"))
+                t = by_arrival[0].arrival
+                continue
+            else:
+                break
+        p = min(ready, key=lambda x: (x.remaining, x.arrival, x.pid))
+        if last_pid is not None and last_pid != p.pid:
+            t += ctx_cost
+        timeline.append((t, p.pid))
+        if p.first_start is None:
+            p.first_start = t
+        # run one unit
+        t += 1
+        p.remaining -= 1
+        # others are waiting
+        for q in ready:
+            if q is not p and q.waited_since is None:
+                q.waited_since = t-1
+        if p.remaining == 0:
+            p.completion = t
+            ready.remove(p)
+            done += 1
+            last_pid = None
+        else:
+            last_pid = p.pid
+    timeline.append((t, "END"))
+    return timeline
 
 def clone_procs(procs: List[Proc]) -> List[Proc]:
     return [deepcopy(p) for p in procs]
