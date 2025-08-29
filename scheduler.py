@@ -90,3 +90,22 @@ def summarize(metrics: Dict[str, Dict[str, float]]) -> Dict[str, float]:
     makespan = max(m["CT"] for m in metrics.values())
     return {"avg_TAT": avg_tat, "avg_WT": avg_wt, "avg_RT": avg_rt, "makespan": makespan}
 
+def run_fcfs(procs: List[Proc], ctx_cost=0) -> Timeline:
+    t = 0
+    timeline: Timeline = []
+    order = sorted(procs, key=lambda p: (p.arrival, p.pid))
+    for idx, p in enumerate(order):
+        if t < p.arrival:
+            timeline.append((t, "IDLE"))
+            t = p.arrival
+        # context switch cost if switching from another PID (not from start/IDLE)
+        if timeline and timeline[-1][1] not in ("IDLE", p.pid):
+            t += ctx_cost
+        timeline.append((t, p.pid))
+        if p.first_start is None:
+            p.first_start = t
+        t += p.burst
+        p.remaining = 0
+        p.completion = t
+    timeline.append((t, "END"))
+    return timeline
