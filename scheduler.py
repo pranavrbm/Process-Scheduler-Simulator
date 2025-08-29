@@ -34,7 +34,7 @@ def read_processes_csv(path: str) -> List[Proc]:
     return procs
 
 
-    Timeline = List[Tuple[int, str]]  # (time, label) label is PID or 'IDLE' or 'END'
+Timeline = List[Tuple[int, str]]  # (time, label) label is PID or 'IDLE' or 'END'
 
 def gantt_segments(timeline: Timeline) -> List[Tuple[int, int, str]]:
     segs = []
