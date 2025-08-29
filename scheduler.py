@@ -110,6 +110,38 @@ def run_fcfs(procs: List[Proc], ctx_cost=0) -> Timeline:
     timeline.append((t, "END"))
     return timeline
 
+def run_sjf_np(procs: List[Proc], ctx_cost=0) -> Timeline:
+    t = 0
+    n = len(procs)
+    done = 0
+    timeline: Timeline = []
+    ready: List[Proc] = []
+    not_arrived = sorted(procs, key=lambda p: (p.arrival, p.pid))
+
+    last_pid = None
+    while done < n:
+        while not_arrived and not_arrived[0].arrival <= t:
+            ready.append(not_arrived.pop(0))
+        if not ready:
+            # idle until next arrival
+            if not timeline or timeline[-1][1] != "IDLE":
+                timeline.append((t, "IDLE"))
+            t = not_arrived[0].arrival
+            continue
+        p = min(ready, key=lambda x: (x.burst, x.arrival, x.pid))
+        ready.remove(p)
+        if last_pid is not None and last_pid != p.pid:
+            t += ctx_cost
+        timeline.append((t, p.pid))
+        if p.first_start is None:
+            p.first_start = t
+        t += p.burst
+        p.remaining = 0
+        p.completion = t
+        last_pid = p.pid
+        done += 1
+    timeline.append((t, "END"))
+    return timeline
 
 def clone_procs(procs: List[Proc]) -> List[Proc]:
     return [deepcopy(p) for p in procs]
