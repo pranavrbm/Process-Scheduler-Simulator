@@ -286,6 +286,53 @@ def run_priority(preemptive: bool, procs: List[Proc], ctx_cost=0,
 
     timeline.append((t, "END"))
     return timeline
+def run_rr(procs: List[Proc], quantum=2, ctx_cost=0) -> Timeline:
+    t = 0
+    timeline: Timeline = []
+    queue: List[Proc] = []
+    by_arrival = sorted(procs, key=lambda p: (p.arrival, p.pid))
+    i = 0
+
+    def enqueue_arrivals(up_to_time):
+        nonlocal i
+        while i < len(by_arrival) and by_arrival[i].arrival <= up_to_time:
+            queue.append(by_arrival[i]); i += 1
+
+    enqueue_arrivals(t)
+    if not queue and i < len(by_arrival):
+        timeline.append((t, "IDLE"))
+        t = by_arrival[i].arrival
+        enqueue_arrivals(t)
+
+    last_pid = None
+    while queue or i < len(by_arrival):
+        if not queue:
+            if not timeline or timeline[-1][1] != "IDLE":
+                timeline.append((t, "IDLE"))
+            t = by_arrival[i].arrival
+            enqueue_arrivals(t)
+            continue
+        p = queue.pop(0)
+        if last_pid is not None and last_pid != p.pid:
+            t += ctx_cost
+        timeline.append((t, p.pid))
+        if p.first_start is None:
+            p.first_start = t
+        slice_time = min(quantum, p.remaining)
+        start = t
+        t += slice_time
+        p.remaining -= slice_time
+        # arrivals during the slice join after the slice ends
+        enqueue_arrivals(t)
+        if p.remaining > 0:
+            queue.append(p)
+            last_pid = p.pid
+        else:
+            p.completion = t
+            last_pid = None
+    timeline.append((t, "END"))
+    return timeline
+
 
 def clone_procs(procs: List[Proc]) -> List[Proc]:
     return [deepcopy(p) for p in procs]
