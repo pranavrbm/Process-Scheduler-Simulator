@@ -187,6 +187,105 @@ def run_srtf(procs: List[Proc], ctx_cost=0) -> Timeline:
             last_pid = p.pid
     timeline.append((t, "END"))
     return timeline
+def run_priority(preemptive: bool, procs: List[Proc], ctx_cost=0,
+                 aging: bool=False, aging_interval: int=0, min_priority: int=0) -> Timeline:
+    """
+    Preemptive priority (default) with optional discrete aging:
+    - Every 'aging_interval' units of waiting in the ready queue, decrease effective priority by 1
+      (i.e., better priority), bounded by min_priority.
+    Non-preemptive mode also supported (no aging impact while running to completion).
+    """
+    t = 0
+    done = 0
+    n = len(procs)
+    timeline: Timeline = []
+    ready: List[Proc] = []
+    by_arrival = sorted(procs, key=lambda p: (p.arrival, p.pid))
+    last_pid = None
+
+    # Track effective priority separately when aging enabled
+    effective_prio: Dict[str, int] = {p.pid: p.priority for p in procs}
+    waited_time: Dict[str, int] = {p.pid: 0 for p in procs}
+
+    def update_aging(delta_wait=1):
+        if not aging or aging_interval <= 0:
+            return
+        for q in ready:
+            waited_time[q.pid] += delta_wait
+            while waited_time[q.pid] >= aging_interval and effective_prio[q.pid] > min_priority:
+                effective_prio[q.pid] -= 1
+                waited_time[q.pid] -= aging_interval
+
+    while done < n:
+        while by_arrival and by_arrival[0].arrival <= t:
+            q = by_arrival.pop(0)
+            ready.append(q)
+            # reset waiting counters for newly ready
+            waited_time[q.pid] = 0
+            effective_prio[q.pid] = q.priority
+
+        if not ready:
+            if by_arrival:
+                if not timeline or timeline[-1][1] != "IDLE":
+                    timeline.append((t, "IDLE"))
+                # advance t to next arrival; everyone waiting gets no extra (no ready)
+                t = by_arrival[0].arrival
+                continue
+            else:
+                break
+
+        if preemptive:
+            # choose smallest effective priority
+            p = min(ready, key=lambda x: (effective_prio[x.pid], x.arrival, x.pid))
+            if last_pid is not None and last_pid != p.pid:
+                t += ctx_cost
+            timeline.append((t, p.pid))
+            if p.first_start is None:
+                p.first_start = t
+            # run 1 unit
+            t += 1
+            p.remaining -= 1
+            # aging: all *other* ready processes waited 1
+            update_aging(delta_wait=1)
+            if p.remaining == 0:
+                p.completion = t
+                ready.remove(p)
+                done += 1
+                last_pid = None
+                # clear counters to keep dicts small (optional)
+                waited_time.pop(p.pid, None)
+                effective_prio.pop(p.pid, None)
+            else:
+                last_pid = p.pid
+        else:
+            # Non-preemptive: pick best effective priority and run to completion
+            p = min(ready, key=lambda x: (effective_prio[x.pid], x.arrival, x.pid))
+            ready.remove(p)
+            if last_pid is not None and last_pid != p.pid:
+                t += ctx_cost
+            timeline.append((t, p.pid))
+            if p.first_start is None:
+                p.first_start = t
+            # while p runs, other ready processes wait and may age
+            run_time = p.remaining
+            # Apply aging in blocks if desired
+            if aging and aging_interval > 0:
+                # advance time in chunks so aging ticks correctly
+                while run_time > 0:
+                    step = min(aging_interval, run_time)
+                    t += step
+                    p.remaining -= step
+                    update_aging(delta_wait=step)
+                assert p.remaining == 0
+            else:
+                t += run_time
+                p.remaining = 0
+            p.completion = t
+            done += 1
+            last_pid = p.pid
+
+    timeline.append((t, "END"))
+    return timeline
 
 def clone_procs(procs: List[Proc]) -> List[Proc]:
     return [deepcopy(p) for p in procs]
